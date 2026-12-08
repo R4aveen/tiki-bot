@@ -92,6 +92,29 @@ docker compose logs -f bot
 
 Para probar los canales sin gastar tokens usa `MODEL=mock`.
 
+## Deploy en Vercel (chat web, sin servidor ni base de datos)
+
+En Vercel corre una versión serverless del mismo motor:
+
+- **`api/chat.ts`:** la función que corre el motor.
+- **`public/index.html`:** el chat. El historial queda guardado en el navegador.
+
+Tus datos van cifrados en `vault/bundle.enc` (AES-256-GCM). Sin la llave `DATA_KEY` no se pueden leer, ni siquiera desde el repo.
+
+Variables de entorno en Vercel:
+
+| Variable | Qué es |
+|---|---|
+| `DATA_KEY` | Llave del vault (`npm run vault -- --new-key` genera una nueva y re-cifra) |
+| `TOKENS` | `token1=luna,token2=bastian`: quién puede entrar y con qué rol |
+| `MODEL` | Por defecto `anthropic/claude-sonnet-5.5`. AI Gateway se autentica solo en Vercel (OIDC) |
+| `CANDIDATES`, `TEMPERATURE`, `TIME_SCALE`, `TYPO_RATE`, `EXAMPLES_K` | Opcionales, igual que en el servidor |
+| `NOTES` | Notas fijas separadas por `\|` (reemplazan a `/recuerda` en este modo) |
+
+Cada persona entra con su link: `https://<tu-proyecto>.vercel.app/#token=<su token>`. El link queda guardado en el navegador.
+
+Para actualizar tus datos: `npm run ingest …`, después `DATA_KEY=… npm run vault`, y haces commit de `vault/bundle.enc`.
+
 ## Afinar
 
 - **Personalidad y reglas:** `prompts/system.md`. Con reiniciar basta.

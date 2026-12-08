@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>tiki</title>
+<style>
+  :root {
+    --bg: #f4f1ec; --panel: #fffdf9; --me: #2f6f5e; --me-ink: #fff; --bot: #ffffff; --bot-ink: #1d1d1b;
+    --muted: #8a857c; --line: #e6e0d6; --accent: #2f6f5e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --panel: #151820; --me: #3d8c76; --me-ink: #fff; --bot: #1d212b; --bot-ink: #e9e6df; --muted: #7d8290; --line: #232835; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 16px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--bot-ink); display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); background: var(--panel); border-bottom: 1px solid var(--line); }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; letter-spacing: .5px; }
+  .who b { display: block; font-size: 16px; }
+  .who span { font-size: 13px; color: var(--muted); }
+  #log { flex: 1; overflow-y: auto; padding: 16px 12px 8px; display: flex; flex-direction: column; gap: 3px; }
+  .msg { max-width: 78%; padding: 7px 11px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; position: relative; animation: pop .14s ease-out; }
+  .bot { align-self: flex-start; background: var(--bot); color: var(--bot-ink); border-bottom-left-radius: 5px; box-shadow: 0 1px 0 var(--line); }
+  .me { align-self: flex-end; background: var(--me); color: var(--me-ink); border-bottom-right-radius: 5px; }
+  .me + .bot, .bot + .me { margin-top: 8px; }
+  .react { position: absolute; bottom: -10px; left: -6px; font-size: 14px; background: var(--panel); border-radius: 10px; padding: 0 3px; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .msg.has-react { margin-bottom: 10px; }
+  .sep { align-self: center; font-size: 12px; color: var(--muted); margin: 10px 0 6px; }
+  #typing { align-self: flex-start; display: none; gap: 4px; padding: 11px 13px; background: var(--bot); border-radius: 16px; border-bottom-left-radius: 5px; margin-top: 6px; }
+  #typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+  #typing i:nth-child(2) { animation-delay: .2s; } #typing i:nth-child(3) { animation-delay: .4s; }
+  form { display: flex; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 20px; padding: 9px 14px; font: inherit; max-height: 120px; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  button { border: 0; background: var(--accent); color: #fff; width: 42px; height: 42px; border-radius: 50%; font-size: 18px; cursor: pointer; flex: none; }
+  button:disabled { opacity: .4; }
+  #login { position: fixed; inset: 0; background: var(--bg); display: none; place-items: center; padding: 24px; }
+  #login div { max-width: 340px; width: 100%; text-align: center; }
+  #login input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; margin: 14px 0 10px; }
+  #login button { width: 100%; border-radius: 12px; height: 44px; font-size: 16px; }
+  @keyframes pop { from { transform: translateY(4px); opacity: 0; } }
+  @keyframes blink { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="avatar">T</div>
+  <div class="who"><b>tiki</b><span id="status">en línea</span></div>
+</header>
+<main id="log"><div id="typing"><i></i><i></i><i></i></div></main>
+<form id="f">
+  <textarea id="t" rows="1" placeholder="Mensaje" autocomplete="off"></textarea>
+  <button id="b" aria-label="Enviar">➤</button>
+</form>
+<section id="login"><div>
+  <div class="avatar" style="margin:0 auto;width:56px;height:56px;font-size:22px">T</div>
+  <p>Pega tu clave de acceso</p>
+  <input id="k" type="password" autocomplete="off">
+  <button id="kb">Entrar</button>
+</div></section>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), typing = $('typing'), t = $('t'), status = $('status');
+  const ls = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+               set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  let token = new URLSearchParams(location.hash.slice(1)).get('token') || ls.get('tiki-token');
+  if (location.hash) history.replaceState(null, '', location.pathname);
+
+  let hist = [];          // [{role, content, at}]
+  let pending = [];       // mensajes tuyos aún no enviados al bot
+  let pendingEls = [];
+  let busy = false, timer;
+  const WAIT = 2500;      // esperar a que termines tu ráfaga
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const key = () => 'tiki-hist-' + token.slice(0, 12);
+  const save = () => ls.set(key(), JSON.stringify(hist.slice(-200)));
+
+  const scroll = () => (log.scrollTop = log.scrollHeight);
+  function sep(at) {
+    const s = document.createElement('div'); s.className = 'sep';
+    s.textContent = new Date(at).toLocaleString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    log.insertBefore(s, typing);
+  }
+  function bubble(text, from) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + from;
+    d.textContent = text;
+    log.insertBefore(d, typing);
+    scroll();
+    return d;
+  }
+  function setTyping(on) {
+    typing.style.display = on ? 'flex' : 'none';
+    status.textContent = on ? 'escribiendo…' : 'en línea';
+    scroll();
+  }
+  function react(el, emoji) {
+    if (!el) return;
+    el.classList.add('has-react');
+    const s = document.createElement('span'); s.className = 'react'; s.textContent = emoji; el.appendChild(s);
+  }
+
+  async function flush() {
+    if (busy || !pending.length) return;
+    busy = true;
+    const incoming = pending.join('\n');
+    const els = pendingEls;
+    pending = []; pendingEls = [];
+    try {
+      const r = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ history: hist.slice(-40), incoming }),
+      });
+      const plan = await r.json();
+      hist.push({ role: 'user', content: incoming, at: Date.now() });
+      if (!r.ok) throw new Error(plan.error || 'error');
+      // ya pasó el tiempo de generación; descontarlo de la "latencia humana"
+      await sleep(Math.max(0, plan.firstDelayMs - 4000));
+      if (plan.reaction) react(els[els.length - 1], plan.reaction);
+      for (const m of plan.messages) {
+        setTyping(true);
+        await sleep(m.typingMs);
+        setTyping(false);
+        bubble(m.text, 'bot');
+      }
+      if (plan.text) hist.push({ role: 'assistant', content: plan.text, at: Date.now() });
+      save();
+    } catch (e) {
+      setTyping(false);
+      status.textContent = 'sin conexión · reintenta';
+      pending = incoming.split('\n').concat(pending);
+      pendingEls = els.concat(pendingEls);
+    } finally {
+      busy = false;
+      if (pending.length) schedule();
+    }
+  }
+  function schedule() { clearTimeout(timer); timer = setTimeout(flush, WAIT); }
+
+  async function boot() {
+    const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{"probe":true}' });
+    if (r.status === 403) { ls.set('tiki-token', ''); token = null; return askToken('clave incorrecta'); }
+    ls.set('tiki-token', token);
+    try { hist = JSON.parse(ls.get(key()) || '[]'); } catch { hist = []; }
+    let last = 0;
+    for (const m of hist) {
+      const at = new Date(m.at).getTime();
+      if (at - last > 3 * 3600e3) sep(at);
+      last = at;
+      for (const line of m.content.split('\n')) bubble(line, m.role === 'user' ? 'me' : 'bot');
+    }
+  }
+
+  function askToken(msg) {
+    $('login').style.display = 'grid';
+    if (msg) $('login').querySelector('p').textContent = msg;
+    $('kb').onclick = () => { token = $('k').value.trim(); if (token) { $('login').style.display = 'none'; boot(); } };
+  }
+
+  $('f').onsubmit = (e) => {
+    e.preventDefault();
+    const text = t.value.trim();
+    if (!text) return;
+    t.value = ''; t.style.height = '';
+    pendingEls.push(bubble(text, 'me'));
+    pending.push(text);
+    schedule();
+  };
+  t.addEventListener('input', () => { t.style.height = ''; t.style.height = t.scrollHeight + 'px'; if (pending.length && !busy) schedule(); });
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); $('f').requestSubmit(); } });
+
+  token ? boot() : askToken();
+})();
+</script>
+</body>
+</html>

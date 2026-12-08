@@ -1,0 +1,162 @@
+/**
+ * Núcleo puro del motor (sin Nest, sin DB): lo usan tanto el servidor
+ * completo (EngineService) como la función serverless de Vercel (api/chat.ts).
+ */
+import type { Rol } from '../config/env';
+import { ParsedReply, parseReply } from './output-parser';
+import { CharLm } from './style/char-lm';
+import { generateKeysmash, isKeysmash } from './style/keysmash';
+import { humanizeLine, maybeLaughLine } from './style/humanizer';
+import { RelProfile, styleCard } from './style/profile';
+import { Rng, clamp, normal, sampleLogNormal } from './style/random';
+import { ScoreBreakdown, scoreCandidate } from './style/scorer';
+import type { ReplyPlan } from './types';
+
+export interface Example {
+  context: string;
+  reply: string;
+}
+
+export interface HistoryItem {
+  role: 'user' | 'assistant';
+  content: string;
+  at?: number | string | Date;
+}
+
+export interface ComposeConfig {
+  candidates: number;
+  typoRate: number;
+  timeScale: number;
+  maxFirstDelayMs: number;
+  tz: string;
+}
+
+export interface ComposeInput {
+  rol: Rol;
+  /** historial INCLUYENDO el mensaje entrante como último 'user' */
+  history: HistoryItem[];
+  incoming: string;
+  examples: Example[];
+  notes: string[];
+  profile?: RelProfile;
+  lm?: CharLm;
+  template: string;
+  llm: (system: string, messages: { role: 'user' | 'assistant'; content: string }[]) => Promise<string>;
+  cfg: ComposeConfig;
+  rng?: Rng;
+  onWarn?: (msg: string) => void;
+}
+
+export interface ComposeResult extends ReplyPlan {
+  /** texto final guardable en el historial (burbujas unidas por \n) */
+  text: string;
+}
+
+const INTERLOCUTOR: Record<Rol, string> = {
+  luna: 'la Luna, tu polola (modo pareja)',
+  bastian: 'el propio Bastián, o sea tú mismo (modo espejo: háblale como a tu mejor amigo)',
+};
+const GAP_MS = 3 * 60 * 60 * 1000;
+
+export function formatExamples(examples: Example[]): string {
+  if (!examples.length) return '(sin ejemplos cargados todavía)';
+  return examples.map((e) => `Te escribieron: ${e.context.replace(/\n/g, ' / ')}\nRespondiste:\n${e.reply}`).join('\n\n');
+}
+
+export function nowIn(tz: string): string {
+  return new Intl.DateTimeFormat('es-CL', {
+    timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  }).format(new Date());
+}
+
+export async function compose(input: ComposeInput): Promise<ComposeResult> {
+  const { profile: prof, lm, cfg } = input;
+  const rng = input.rng ?? Math.random;
+
+  const system = input.template
+    .replace('{{INTERLOCUTOR}}', INTERLOCUTOR[input.rol])
+    .replace('{{AHORA}}', nowIn(cfg.tz))
+    .replace('{{FICHA}}', prof ? styleCard(prof, Array.from({ length: 5 }, () => generateKeysmash(prof.keysmash, rng))) : '(sin ficha estadística todavía)')
+    .replace('{{EJEMPLOS}}', formatExamples(input.examples))
+    .replace('{{NOTAS}}', input.notes.length ? input.notes.map((n) => `- ${n}`).join('\n') : '(nada por ahora)');
+
+  const messages = toModelMessages(input.history);
+
+  // 1) N candidatos en paralelo
+  const raws = await Promise.all(
+    Array.from({ length: cfg.candidates }, () =>
+      input.llm(system, messages).catch((e: Error) => {
+        input.onWarn?.(`candidato falló: ${e.message}`);
+        return undefined;
+      }),
+    ),
+  );
+  const parsed = raws.filter((r): r is string => !!r).map((r) => parseReply(r));
+  if (!parsed.length) throw new Error('ningún candidato del modelo respondió');
+
+  // 2) selección por estilo + forma − copia
+  const refs = input.examples.map((e) => e.reply);
+  let best: ParsedReply = parsed[0];
+  let score: ScoreBreakdown | undefined;
+  if (prof && lm && parsed.length > 1) {
+    const scored = parsed.map((p) => ({ p, s: scoreCandidate(p.messages, prof, lm, refs) }));
+    scored.sort((a, b) => b.s.total - a.s.total);
+    best = scored[0].p;
+    score = scored[0].s;
+  }
+
+  // 3) humanizar
+  const lines = prof ? humanize(best, prof, refs, rng, cfg.typoRate) : best.messages;
+
+  // 4) tiempos
+  return {
+    firstDelayMs: best.silent || !lines.length ? 0 : firstDelay(prof, rng, cfg),
+    reaction: best.reaction,
+    messages: lines.map((text) => ({ text, typingMs: typingMs(text, rng) })),
+    alerts: best.alerts,
+    text: lines.join('\n'),
+    debug: score ? { ...score, candidates: parsed.length } : undefined,
+  };
+}
+
+function humanize(r: ParsedReply, p: RelProfile, refs: string[], rng: Rng, typoRate: number): string[] {
+  const avoid = new Set(refs.flatMap((x) => x.toLowerCase().split(/\s+/)));
+  const out = r.messages.map((m) => humanizeLine(m, p, rng, { typoRate, avoidLaughs: avoid }));
+  const hasLaugh = out.some((l) => l.split(/\s+/).some((t) => isKeysmash(t.replace(/[^\p{L}]/gu, ''))));
+  const extra = out.length && !r.alerts.length ? maybeLaughLine(p, rng, hasLaugh, avoid) : undefined;
+  if (extra) out.splice(rng() < 0.5 ? 0 : out.length, 0, extra);
+  return out.filter(Boolean);
+}
+
+/** Latencia: tu lognormal real, escalada y acotada; más lenta a horas en que casi no escribes. */
+function firstDelay(p: RelProfile | undefined, rng: Rng, cfg: ComposeConfig): number {
+  if (!p) return 1500;
+  const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: cfg.tz }).format(new Date()));
+  const sleepy = (p.hours[hour] ?? 0.04) < 0.015 ? 2 : 1;
+  const ms = sampleLogNormal(p.latencyMin, rng) * 60_000 * cfg.timeScale * sleepy;
+  return clamp(ms, 1200, cfg.maxFirstDelayMs);
+}
+
+/** Tipeo en celular: ~5 caracteres/seg con ruido normal + micro pausa lognormal. */
+function typingMs(text: string, rng: Rng): number {
+  const cps = clamp(5.2 + 1.2 * normal(rng), 2.8, 9);
+  const pause = clamp(Math.exp(Math.log(500) + 0.5 * normal(rng)), 150, 2500);
+  return clamp((text.length / cps) * 1000 + pause, 500, 9000);
+}
+
+/** Historial → mensajes del modelo: junta roles repetidos, parte con user, marca pausas largas. */
+export function toModelMessages(history: HistoryItem[]) {
+  const out: { role: 'user' | 'assistant'; content: string }[] = [];
+  let prev: number | undefined;
+  for (const h of history) {
+    let content = h.content;
+    const at = h.at !== undefined ? new Date(h.at).getTime() : undefined;
+    if (at !== undefined && prev !== undefined && at - prev > GAP_MS) content = `[pasaron varias horas]\n${content}`;
+    if (at !== undefined) prev = at;
+    const last = out[out.length - 1];
+    if (last && last.role === h.role) last.content += `\n${content}`;
+    else out.push({ role: h.role, content });
+  }
+  while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}

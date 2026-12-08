@@ -59,17 +59,17 @@ test('debouncer junta ráfagas y no corre en paralelo', async () => {
   assert.deepEqual(calls, [['1', '2'], ['3']]);
 });
 
-import { toModelMessages } from '../src/core/engine.service';
+import { toModelMessages } from '../src/core/compose';
 
 test('historial: junta roles repetidos, parte con user y marca horas', () => {
   const t0 = new Date('2026-12-08T10:00:00Z');
   const h = (min: number) => new Date(t0.getTime() + min * 60_000);
   const msgs = toModelMessages([
-    { role: 'assistant', content: 'hola', created_at: h(0) },
-    { role: 'user', content: 'hola amor', created_at: h(1) },
-    { role: 'user', content: 'como estas', created_at: h(2) },
-    { role: 'assistant', content: 'bien y usted?', created_at: h(3) },
-    { role: 'user', content: 'buenas noches', created_at: h(600) },
+    { role: 'assistant', content: 'hola', at: h(0) },
+    { role: 'user', content: 'hola amor', at: h(1) },
+    { role: 'user', content: 'como estas', at: h(2) },
+    { role: 'assistant', content: 'bien y usted?', at: h(3) },
+    { role: 'user', content: 'buenas noches', at: h(600) },
   ]);
   assert.deepEqual(msgs, [
     { role: 'user', content: 'hola amor\ncomo estas' },

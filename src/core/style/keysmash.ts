@@ -74,7 +74,7 @@ export function generateKeysmash(m: KeysmashModel, rng: Rng, family?: string, av
     let out = s.slice(2);
     if (out.length < 4) continue;
     if (f === 'caps') out = out.toUpperCase();
-    if (!avoid?.has(out.toLowerCase())) return out;
+    if (isKeysmash(out) && !avoid?.has(out.toLowerCase())) return out;
   }
   return f === 'caps' ? 'KLASKLAS' : 'jdjdjd';
 }

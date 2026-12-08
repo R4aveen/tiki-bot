@@ -1,0 +1,126 @@
+/**
+ * Función serverless (Vercel) del chat web. Sin base de datos: el historial
+ * vive en el navegador y el motor corre stateless con los datos del vault.
+ *
+ * POST /api/chat  { history: [{role, content, at}], incoming: string }
+ * Header: Authorization: Bearer <token>   (TOKENS="token=luna,otro=bastian")
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { generateText } from 'ai';
+import type { Rol } from '../src/config/env';
+import { HistoryItem, compose } from '../src/core/compose';
+import { MemoryRetrieval } from '../src/core/memory-retrieval';
+import { CharLm } from '../src/core/style/char-lm';
+import type { Rel, StyleProfile } from '../src/core/style/profile';
+import { openVault } from '../src/core/vault';
+
+export const maxDuration = 60;
+
+interface Loaded {
+  template: string;
+  style?: StyleProfile;
+  lms: Partial<Record<Rel, CharLm>>;
+  retrieval?: MemoryRetrieval;
+}
+let cache: Loaded | undefined;
+
+function load(): Loaded {
+  if (cache) return cache;
+  const root = process.cwd();
+  const template = readFileSync(join(root, 'prompts', 'system.md'), 'utf8');
+  const out: Loaded = { template, lms: {} };
+  if (process.env.DATA_KEY) {
+    try {
+      const v = openVault(readFileSync(join(root, 'vault', 'bundle.enc')), process.env.DATA_KEY);
+      out.style = v.style;
+      for (const [rel, p] of Object.entries(v.style.rels)) out.lms[rel as Rel] = new CharLm(p!.lm);
+      out.retrieval = new MemoryRetrieval(v.examples.map(([rel, context, reply]) => ({ rel, context, reply })));
+    } catch (e) {
+      console.error('no pude abrir el vault:', (e as Error).message);
+    }
+  }
+  return (cache = out);
+}
+
+function identities(): Map<string, Rol> {
+  const m = new Map<string, Rol>();
+  for (const pair of (process.env.TOKENS ?? '').split(',')) {
+    const [tok, rol] = pair.split('=').map((s) => s?.trim());
+    if (tok && (rol === 'luna' || rol === 'bastian')) m.set(tok, rol);
+  }
+  return m;
+}
+
+const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : d);
+
+export async function POST(req: Request): Promise<Response> {
+  const token = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
+  const rol = identities().get(token);
+  if (!rol) return Response.json({ error: 'no autorizado' }, { status: 403 });
+
+  let body: { history?: HistoryItem[]; incoming?: string; probe?: boolean };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: 'json inválido' }, { status: 400 });
+  }
+  if (body.probe) return Response.json({ ok: true, rol });
+
+  const incoming = String(body.incoming ?? '').slice(0, 4000).trim();
+  if (!incoming) return Response.json({ error: 'mensaje vacío' }, { status: 400 });
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .slice(-40)
+    .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
+    .map((h) => ({ role: h.role, content: h.content.slice(0, 4000), at: h.at }));
+  history.push({ role: 'user', content: incoming, at: Date.now() });
+
+  const data = load();
+  const rel: Rel = rol === 'luna' ? 'luna' : 'amigo';
+  const model = process.env.MODEL ?? 'anthropic/claude-sonnet-5.5';
+
+  try {
+    const plan = await compose({
+      rol,
+      history,
+      incoming,
+      examples: data.retrieval?.similar(rel, incoming, num(process.env.EXAMPLES_K, 8)) ?? [],
+      notes: (process.env.NOTES ?? '').split('|').map((s) => s.trim()).filter(Boolean),
+      profile: data.style?.rels[rel],
+      lm: data.lms[rel],
+      template: data.template,
+      llm: async (system, messages) => {
+        if (model === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
+        const { text } = await generateText({
+          model, // AI Gateway: en Vercel se autentica solo con OIDC
+          instructions: system,
+          messages,
+          temperature: num(process.env.TEMPERATURE, 1),
+          maxOutputTokens: 800,
+          maxRetries: 1,
+        });
+        return text;
+      },
+      cfg: {
+        candidates: num(process.env.CANDIDATES, 3),
+        typoRate: num(process.env.TYPO_RATE, 0.012),
+        timeScale: num(process.env.TIME_SCALE, 0.15),
+        maxFirstDelayMs: num(process.env.MAX_FIRST_DELAY_MS, 20_000),
+        tz: 'America/Santiago',
+      },
+      onWarn: (m) => console.warn(m),
+    });
+    // los avisos 🔔 no aplican en modo web serverless; se registran en los logs
+    if (plan.alerts.length) console.log('AVISO:', plan.alerts.join(' | '));
+    return Response.json({
+      firstDelayMs: plan.firstDelayMs,
+      reaction: plan.reaction ?? null,
+      messages: plan.messages,
+      text: plan.text,
+      styled: !!data.style,
+    });
+  } catch (e) {
+    console.error(e);
+    return Response.json({ error: 'el modelo no respondió, intenta de nuevo' }, { status: 502 });
+  }
+}
