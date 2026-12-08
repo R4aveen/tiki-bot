@@ -12,6 +12,7 @@ import { RelProfile, styleCard } from './style/profile';
 import { Rng, clamp, normal, sampleLogNormal } from './style/random';
 import { ScoreBreakdown, copyRatio, scoreCandidate } from './style/scorer';
 import type { WordMarkov } from './style/word-markov';
+import { DEFAULT_WEIGHTS, Features, scoreWith } from './feedback';
 import type { ReplyPlan } from './types';
 
 export interface Example {
@@ -49,11 +50,19 @@ export interface ComposeInput {
   onWarn?: (msg: string) => void;
   /** generador matemático de respaldo (si el modelo falla) */
   markov?: WordMarkov;
+  /** pesos aprendidos con feedback (regresión logística) */
+  weights?: number[];
+  /** respuestas que recibieron 👎 (se castiga parecerse a ellas) */
+  rejected?: string[];
+  /** ejemplos corregidos/aprobados: van primero y como prioridad */
+  preferred?: Example[];
 }
 
 export interface ComposeResult extends ReplyPlan {
   /** texto final guardable en el historial (burbujas unidas por \n) */
   text: string;
+  /** rasgos del candidato elegido (pa aprender del feedback) */
+  features?: Features;
 }
 
 const INTERLOCUTOR: Record<Rol, string> = {
@@ -81,7 +90,9 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
     .replace('{{INTERLOCUTOR}}', INTERLOCUTOR[input.rol])
     .replace('{{AHORA}}', nowIn(cfg.tz))
     .replace('{{FICHA}}', prof ? styleCard(prof, Array.from({ length: 5 }, () => generateKeysmash(prof.keysmash, rng))) : '(sin ficha estadística todavía)')
-    .replace('{{EJEMPLOS}}', formatExamples(input.examples))
+    .replace('{{EJEMPLOS}}', formatExamples([...(input.preferred ?? []), ...input.examples]))
+    .replace('{{PREFERIDAS}}', input.preferred?.length ? formatExamples(input.preferred) : '(todavía nada)')
+    .replace('{{EVITAR}}', input.rejected?.length ? input.rejected.slice(-8).map((r) => `- ${r.replace(/\n/g, ' / ')}`).join('\n') : '(todavía nada)')
     .replace('{{NOTAS}}', input.notes.length ? input.notes.map((n) => `- ${n}`).join('\n') : '(nada por ahora)');
 
   const messages = toModelMessages(input.history);
@@ -110,16 +121,25 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   const refs = input.examples.map((e) => e.reply);
   let best: ParsedReply = parsed[0];
   let score: (ScoreBreakdown & { argentinismos?: number }) | undefined;
-  if (prof && lm && parsed.length > 1) {
+  let features: Features | undefined;
+  if (prof && lm && !usedFallback) {
+    const w = input.weights ?? DEFAULT_WEIGHTS;
     const scored = parsed.map((p) => {
       const s = scoreCandidate(p.messages, prof, lm, refs);
-      // castigo por sonar rioplatense (contame, tenés, che…)
-      const arg = argentinismos(p.messages.join('\n'));
-      return { p, s: { ...s, total: s.total - 1.5 * arg, argentinismos: arg } };
+      const text = p.messages.join('\n');
+      const f: Features = {
+        bits: s.bitsPerChar,
+        shape: s.shape,
+        copy: s.copy,
+        arg: argentinismos(text), // castigo por sonar rioplatense
+        neg: input.rejected?.length ? copyRatio(text, input.rejected) : 0, // parecido a respuestas con 👎
+      };
+      return { p, f, s: { ...s, total: scoreWith(w, f), argentinismos: f.arg } };
     });
     scored.sort((a, b) => b.s.total - a.s.total);
     best = scored[0].p;
     score = scored[0].s;
+    features = scored[0].f;
   }
 
   // 3) chilenizar (por si igual se coló algo) y humanizar
@@ -133,6 +153,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
     messages: lines.map((text) => ({ text, typingMs: typingMs(text, rng) })),
     alerts: best.alerts,
     text: lines.join('\n'),
+    features,
     debug: { ...(score ?? {}), candidates: parsed.length, fallback: usedFallback },
   };
 }

@@ -15,6 +15,7 @@ import { CharLm } from '../src/core/style/char-lm';
 import type { Rel, StyleProfile } from '../src/core/style/profile';
 import { openVault } from '../src/core/vault';
 import { WordMarkov } from '../src/core/style/word-markov';
+import { loadFeedback } from '../src/core/feedback-store';
 
 export const maxDuration = 60;
 
@@ -95,6 +96,7 @@ async function handle(req: Request, modelOverride?: string): Promise<Response> {
   const rel: Rel = rol === 'luna' ? 'luna' : 'amigo';
   const models = (modelOverride ?? process.env.MODEL ?? 'openai/gpt-5-mini').split(',').map((x) => x.trim()).filter(Boolean);
 
+  const fb = await loadFeedback().catch(() => undefined);
   try {
     const plan = await compose({
       rol,
@@ -105,6 +107,9 @@ async function handle(req: Request, modelOverride?: string): Promise<Response> {
       profile: data.style?.rels[rel],
       lm: data.lms[rel],
       markov: data.markov[rel],
+      weights: fb?.weights,
+      rejected: fb?.rejected(rel),
+      preferred: fb?.preferred(rel, incoming),
       template: data.template,
       llm: async (system, messages) => {
         if (models[0] === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
@@ -155,6 +160,8 @@ async function handle(req: Request, modelOverride?: string): Promise<Response> {
       styled: !!data.style,
       debug: plan.debug,
       model: workingModel,
+      features: plan.features ?? null,
+      learned: fb ? fb.events.length : 0,
     });
   } catch (e) {
     console.error(e);

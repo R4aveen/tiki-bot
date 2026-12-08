@@ -85,3 +85,25 @@ test('chilenizar pasa voseo argentino a chileno', () => {
   assert.ok(argentinismos('vos sabés que te quiero') >= 2);
   assert.equal(argentinismos('cachai que te quiero po'), 0);
 });
+
+import { DEFAULT_WEIGHTS, FeedbackState, scoreWith, sgdStep } from '../src/core/feedback';
+
+test('feedback: SGD sube/baja el puntaje de candidatos parecidos', () => {
+  const f = { bits: 2.5, shape: -6, copy: 0.2, arg: 0, neg: 0 };
+  let up = DEFAULT_WEIGHTS;
+  for (let i = 0; i < 20; i++) up = sgdStep(up, f, 1);
+  let down = DEFAULT_WEIGHTS;
+  for (let i = 0; i < 20; i++) down = sgdStep(down, f, 0);
+  assert.ok(scoreWith(up, f) > scoreWith(DEFAULT_WEIGHTS, f));
+  assert.ok(scoreWith(down, f) < scoreWith(DEFAULT_WEIGHTS, f));
+});
+
+test('feedback: correcciones son preferidas y lo rechazado se evita', () => {
+  const st = new FeedbackState([
+    { rel: 'luna', kind: 'fix', context: 'hola amor como estas', reply: 'Hola. Estoy bien.', correction: 'holaaa mi cielo\nbien y usted?', at: 1 },
+    { rel: 'luna', kind: 'down', context: 'que haces', reply: 'Nada especial, ¿y tú?', at: 2 },
+  ]);
+  assert.equal(st.preferred('luna', 'hola amor como estas?')[0].reply, 'holaaa mi cielo\nbien y usted?');
+  assert.deepEqual(st.rejected('luna'), ['Hola. Estoy bien.', 'Nada especial, ¿y tú?']);
+  assert.deepEqual(st.preferred('amigo', 'hola'), []);
+});

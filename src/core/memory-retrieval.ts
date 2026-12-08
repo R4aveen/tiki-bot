@@ -27,7 +27,7 @@ export class MemoryRetrieval {
     });
   }
 
-  similar(rel: string, query: string, k: number, rng: () => number = Math.random): Example[] {
+  similar(rel: string, query: string, k: number, rng: () => number = Math.random, fill = true): Example[] {
     const q = trigrams(query.slice(-400));
     const hits = new Map<number, number>();
     for (const t of q) {
@@ -52,6 +52,7 @@ export class MemoryRetrieval {
       if (out.length >= k) return out;
     }
     // relleno al azar del mismo tipo de relación pa que igual tenga el tono
+    if (!fill) return out;
     const pool = this.items.filter((x) => x.rel === rel);
     for (let tries = 0; out.length < k && pool.length && tries < k * 4; tries++) {
       const x = pool[Math.floor(rng() * pool.length)];

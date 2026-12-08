@@ -7,6 +7,9 @@
     "api/chat.ts": {
       "maxDuration": 60,
       "includeFiles": "{prompts/**,vault/**,node_modules/ai/**,node_modules/@ai-sdk/**,node_modules/json-schema/**,node_modules/@standard-schema/**,node_modules/@workflow/serde/**,node_modules/eventsource-parser/**,node_modules/zod/**,node_modules/@vercel/oidc/**}"
+    },
+    "api/feedback.ts": {
+      "maxDuration": 30
     }
   },
   "headers": [

@@ -115,6 +115,16 @@ Cada persona entra con su link: `https://<tu-proyecto>.vercel.app/#token=<su tok
 
 Para actualizar tus datos: `npm run ingest …`, después `DATA_KEY=… npm run vault`, y haces commit de `vault/bundle.enc`.
 
+## Retroalimentación (el bot aprende de ustedes)
+
+Debajo de cada respuesta aparecen 👍, 👎 y, si eres tú, ✏️ **"así lo diría yo"**. Todo se guarda en un Vercel Blob privado (`tiki-feedback`) y se usa de tres formas:
+
+1. **Aprende qué priorizar:** el puntaje que elige entre los 3 candidatos es una regresión logística online. Cada 👍/👎 da un paso de descenso de gradiente sobre los pesos (estilo, forma, anti-copia, anti-argentino, anti-rechazadas), así que el bot va aprendiendo qué rasgos les gustan.
+2. **Evita lo que no les gustó:** los candidatos que se parecen (5-gramas de caracteres) a respuestas con 👎 se castigan, y las últimas van en el prompt como "no respondas así".
+3. **Copia tu forma de corregir:** las correcciones ✏️ y las respuestas con 👍 pasan a ser ejemplos prioritarios cuando llega un mensaje parecido.
+
+Para ver lo aprendido (solo Bastián): `/api/feedback?token=<tu token>`.
+
 ## Afinar
 
 - **Personalidad y reglas:** `prompts/system.md`. Con reiniciar basta.

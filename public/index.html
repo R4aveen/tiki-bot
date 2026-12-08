@@ -40,6 +40,10 @@
   #login div { max-width: 340px; width: 100%; text-align: center; }
   #login input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; margin: 14px 0 10px; }
   #login button { width: 100%; border-radius: 12px; height: 44px; font-size: 16px; }
+  .fb { align-self: flex-start; display: flex; gap: 6px; margin: 2px 0 4px 4px; }
+  .fb button { width: auto; height: 26px; padding: 0 9px; border-radius: 13px; font-size: 13px; background: transparent; border: 1px solid var(--line); color: var(--muted); }
+  .fb button:active { transform: scale(.95); }
+  .fb.done { font-size: 12px; color: var(--muted); padding: 4px 6px; }
   @keyframes pop { from { transform: translateY(4px); opacity: 0; } }
   @keyframes blink { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
 </style>
@@ -72,7 +76,7 @@
   let hist = [];          // [{role, content, at}]
   let pending = [];       // mensajes tuyos aún no enviados al bot
   let pendingEls = [];
-  let busy = false, timer;
+  let busy = false, timer, rol = null;
   const WAIT = 2500;      // esperar a que termines tu ráfaga
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const key = () => 'tiki-hist-' + token.slice(0, 12);
@@ -128,6 +132,7 @@
         bubble(m.text, 'bot');
       }
       if (plan.text) hist.push({ role: 'assistant', content: plan.text, at: Date.now() });
+      if (plan.text) feedbackRow(incoming, plan.text, plan.features);
       save();
     } catch (e) {
       setTyping(false);
@@ -139,11 +144,34 @@
       if (pending.length) schedule();
     }
   }
+  // 👍 👎 ✏️ → el bot aprende (pesos del scorer, ejemplos preferidos y a evitar)
+  function feedbackRow(context, reply, features) {
+    const row = document.createElement('div'); row.className = 'fb';
+    const send = async (kind, correction) => {
+      row.className = 'fb done'; row.textContent = 'guardando…';
+      try {
+        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ kind, context, reply, correction, features }) });
+        row.textContent = r.ok ? (kind === 'up' ? '👍 aprendido' : kind === 'down' ? '👎 no lo vuelve a hacer así' : '✏️ corrección guardada') : 'no se pudo guardar';
+      } catch { row.textContent = 'no se pudo guardar'; }
+    };
+    const btn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; row.appendChild(b); };
+    btn('👍', () => send('up'));
+    btn('👎', () => send('down'));
+    if (rol === 'bastian') btn('✏️ así lo diría yo', () => {
+      const c = prompt('¿Cómo lo habrías respondido tú? (un mensaje por línea, separa con / )', reply.replace(/\n/g, ' / '));
+      if (c && c.trim()) send('fix', c.split(' / ').join('\n'));
+    });
+    log.insertBefore(row, typing);
+    scroll();
+  }
+
   function schedule() { clearTimeout(timer); timer = setTimeout(flush, WAIT); }
 
   async function boot() {
     const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: '{"probe":true}' });
     if (r.status === 403) { ls.set('tiki-token', ''); token = null; return askToken('clave incorrecta'); }
+    try { rol = (await r.clone().json()).rol; } catch {}
     ls.set('tiki-token', token);
     try { hist = JSON.parse(ls.get(key()) || '[]'); } catch { hist = []; }
     let last = 0;

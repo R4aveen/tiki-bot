@@ -18,6 +18,7 @@
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
+    "@vercel/blob": "^2.9.0",
     "ai": "^7.1.2",
     "grammy": "^1.48.0",
     "pg": "^8.23.1",
