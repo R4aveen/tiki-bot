@@ -6,6 +6,7 @@ import type { Rol } from '../config/env';
 import { ParsedReply, parseReply } from './output-parser';
 import { CharLm } from './style/char-lm';
 import { generateKeysmash, isKeysmash } from './style/keysmash';
+import { argentinismos, chilenizar } from './style/chileno';
 import { humanizeLine, maybeLaughLine } from './style/humanizer';
 import { RelProfile, styleCard } from './style/profile';
 import { Rng, clamp, normal, sampleLogNormal } from './style/random';
@@ -97,15 +98,21 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   // 2) selección por estilo + forma − copia
   const refs = input.examples.map((e) => e.reply);
   let best: ParsedReply = parsed[0];
-  let score: ScoreBreakdown | undefined;
+  let score: (ScoreBreakdown & { argentinismos?: number }) | undefined;
   if (prof && lm && parsed.length > 1) {
-    const scored = parsed.map((p) => ({ p, s: scoreCandidate(p.messages, prof, lm, refs) }));
+    const scored = parsed.map((p) => {
+      const s = scoreCandidate(p.messages, prof, lm, refs);
+      // castigo por sonar rioplatense (contame, tenés, che…)
+      const arg = argentinismos(p.messages.join('\n'));
+      return { p, s: { ...s, total: s.total - 1.5 * arg, argentinismos: arg } };
+    });
     scored.sort((a, b) => b.s.total - a.s.total);
     best = scored[0].p;
     score = scored[0].s;
   }
 
-  // 3) humanizar
+  // 3) chilenizar (por si igual se coló algo) y humanizar
+  best = { ...best, messages: best.messages.map((m) => (m.startsWith('```') ? m : chilenizar(m, input.rol === 'luna'))) };
   const lines = prof ? humanize(best, prof, refs, rng, cfg.typoRate) : best.messages;
 
   // 4) tiempos

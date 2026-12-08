@@ -75,3 +75,13 @@ test('typo cambia poco la palabra', () => {
     assert.ok(Math.abs(w.length - 7) <= 1, w);
   }
 });
+
+import { argentinismos, chilenizar } from '../src/core/style/chileno';
+
+test('chilenizar pasa voseo argentino a chileno', () => {
+  assert.equal(chilenizar('que paso amor? contame', true), 'que paso amor? cuénteme');
+  assert.equal(chilenizar('che boludo, mirá esto'), 'oe wn, mira esto');
+  assert.equal(chilenizar('¿Tenés hambre? Vení'), '¿Teni hambre? Ven');
+  assert.ok(argentinismos('vos sabés que te quiero') >= 2);
+  assert.equal(argentinismos('cachai que te quiero po'), 0);
+});
