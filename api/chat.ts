@@ -27,6 +27,7 @@ interface Loaded {
   retrieval?: MemoryRetrieval;
 }
 let cache: Loaded | undefined;
+let workingModel: string | undefined;
 
 function load(): Loaded {
   if (cache) return cache;
@@ -57,7 +58,7 @@ function identities(): Map<string, Rol> {
 
 const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : d);
 
-export async function POST(req: Request): Promise<Response> {
+export async function POST(req: Request, modelOverride?: string): Promise<Response> {
   const token = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   const rol = identities().get(token);
   if (!rol) return Response.json({ error: 'no autorizado' }, { status: 403 });
@@ -80,7 +81,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const data = load();
   const rel: Rel = rol === 'luna' ? 'luna' : 'amigo';
-  const model = process.env.MODEL ?? 'anthropic/claude-sonnet-5.5';
+  const models = (modelOverride ?? process.env.MODEL ?? 'anthropic/claude-sonnet-5.5').split(',').map((x) => x.trim()).filter(Boolean);
 
   try {
     const plan = await compose({
@@ -93,17 +94,28 @@ export async function POST(req: Request): Promise<Response> {
       lm: data.lms[rel],
       template: data.template,
       llm: async (system, messages) => {
-        if (model === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
+        if (models[0] === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
         const { generateText } = await esmImport('ai');
-        const { text } = await generateText({
-          model, // AI Gateway: en Vercel se autentica solo con OIDC
-          instructions: system,
-          messages,
-          temperature: num(process.env.TEMPERATURE, 1),
-          maxOutputTokens: 800,
-          maxRetries: 1,
-        });
-        return text;
+        let last: unknown;
+        // prueba los modelos en orden; recuerda el primero que funcionó
+        for (const m of workingModel ? [workingModel, ...models.filter((x) => x !== workingModel)] : models) {
+          try {
+            const { text } = await generateText({
+              model: m, // AI Gateway: en Vercel se autentica solo con OIDC o AI_GATEWAY_API_KEY
+              instructions: system,
+              messages,
+              temperature: num(process.env.TEMPERATURE, 1),
+              maxOutputTokens: 800,
+              maxRetries: 0,
+            });
+            workingModel = m;
+            return text;
+          } catch (e) {
+            last = e;
+            console.warn(`modelo ${m} falló: ${(e as Error).message.slice(0, 200)}`);
+          }
+        }
+        throw last;
       },
       cfg: {
         candidates: num(process.env.CANDIDATES, 3),
@@ -123,6 +135,7 @@ export async function POST(req: Request): Promise<Response> {
       text: plan.text,
       styled: !!data.style,
       debug: plan.debug,
+      model: workingModel,
     });
   } catch (e) {
     console.error(e);
@@ -142,5 +155,6 @@ export async function GET(req: Request): Promise<Response> {
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ incoming: msg, history: [] }),
     }),
+    url.searchParams.get('model') ?? undefined,
   );
 }
