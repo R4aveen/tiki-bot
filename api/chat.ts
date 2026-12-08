@@ -14,6 +14,7 @@ import { MemoryRetrieval } from '../src/core/memory-retrieval';
 import { CharLm } from '../src/core/style/char-lm';
 import type { Rel, StyleProfile } from '../src/core/style/profile';
 import { openVault } from '../src/core/vault';
+import { WordMarkov } from '../src/core/style/word-markov';
 
 export const maxDuration = 60;
 
@@ -25,21 +26,27 @@ interface Loaded {
   style?: StyleProfile;
   lms: Partial<Record<Rel, CharLm>>;
   retrieval?: MemoryRetrieval;
+  markov: Partial<Record<Rel, WordMarkov>>;
 }
 let cache: Loaded | undefined;
 let workingModel: string | undefined;
+/** modelos que el plan no permite: no reintentarlos por 10 min */
+const blocked = new Map<string, number>();
 
 function load(): Loaded {
   if (cache) return cache;
   const root = process.cwd();
   const template = readFileSync(join(root, 'prompts', 'system.md'), 'utf8');
-  const out: Loaded = { template, lms: {} };
+  const out: Loaded = { template, lms: {}, markov: {} };
   if (process.env.DATA_KEY) {
     try {
       const v = openVault(readFileSync(join(root, 'vault', 'bundle.enc')), process.env.DATA_KEY);
       out.style = v.style;
       for (const [rel, p] of Object.entries(v.style.rels)) out.lms[rel as Rel] = new CharLm(p!.lm);
       out.retrieval = new MemoryRetrieval(v.examples.map(([rel, context, reply]) => ({ rel, context, reply })));
+      for (const rel of ['luna', 'amigo'] as Rel[]) {
+        out.markov[rel] = new WordMarkov(v.examples.filter((e) => e[0] === rel).flatMap((e) => e[2].split('\n')));
+      }
     } catch (e) {
       console.error('no pude abrir el vault:', (e as Error).message);
     }
@@ -81,37 +88,44 @@ export async function POST(req: Request, modelOverride?: string): Promise<Respon
 
   const data = load();
   const rel: Rel = rol === 'luna' ? 'luna' : 'amigo';
-  const models = (modelOverride ?? process.env.MODEL ?? 'anthropic/claude-sonnet-5.5').split(',').map((x) => x.trim()).filter(Boolean);
+  const models = (modelOverride ?? process.env.MODEL ?? 'openai/gpt-5-mini').split(',').map((x) => x.trim()).filter(Boolean);
 
   try {
     const plan = await compose({
       rol,
       history,
       incoming,
-      examples: data.retrieval?.similar(rel, incoming, num(process.env.EXAMPLES_K, 8)) ?? [],
+      examples: data.retrieval?.similar(rel, incoming, num(process.env.EXAMPLES_K, 30)) ?? [],
       notes: (process.env.NOTES ?? '').split('|').map((s) => s.trim()).filter(Boolean),
       profile: data.style?.rels[rel],
       lm: data.lms[rel],
+      markov: data.markov[rel],
       template: data.template,
       llm: async (system, messages) => {
         if (models[0] === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
         const { generateText } = await esmImport('ai');
         let last: unknown;
         // prueba los modelos en orden; recuerda el primero que funcionó
-        for (const m of workingModel ? [workingModel, ...models.filter((x) => x !== workingModel)] : models) {
+        const order = workingModel ? [workingModel, ...models.filter((x) => x !== workingModel)] : models;
+        for (const m of order.filter((x) => (blocked.get(x) ?? 0) < Date.now())) {
+          const reasoning = /openai\/(gpt-5|o\d)/.test(m);
           try {
             const { text } = await generateText({
               model: m, // AI Gateway: en Vercel se autentica solo con OIDC o AI_GATEWAY_API_KEY
               instructions: system,
               messages,
-              temperature: num(process.env.TEMPERATURE, 1),
-              maxOutputTokens: 800,
+              // los modelos de razonamiento no aceptan temperatura y gastan tokens pensando
+              ...(reasoning
+                ? { maxOutputTokens: 4000, providerOptions: { openai: { reasoningEffort: 'minimal' } } }
+                : { temperature: num(process.env.TEMPERATURE, 1), maxOutputTokens: 800 }),
               maxRetries: 0,
             });
+            if (!text.trim()) throw new Error('respuesta vacía');
             workingModel = m;
             return text;
           } catch (e) {
             last = e;
+            if (/free tier|do not have access/i.test((e as Error).message)) blocked.set(m, Date.now() + 10 * 60_000);
             console.warn(`modelo ${m} falló: ${(e as Error).message.slice(0, 200)}`);
           }
         }

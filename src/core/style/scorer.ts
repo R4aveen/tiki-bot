@@ -47,7 +47,7 @@ export function scoreCandidate(lines: string[], p: RelProfile, lm: CharLm, refer
   const shape = Math.log(pBurst) + lenLl;
 
   const copy = copyRatio(text, references);
-  // pesos: el estilo manda; la forma ajusta; copiar >50% se castiga fuerte
-  const total = -bitsPerChar + 0.25 * shape - 8 * Math.max(0, copy - 0.5);
+  // solo se castiga la copia casi textual: parecerse en tono/muletillas está bien
+  const total = -bitsPerChar + 0.25 * shape - 8 * Math.max(0, copy - 0.8);
   return { bitsPerChar, shape, copy, total };
 }

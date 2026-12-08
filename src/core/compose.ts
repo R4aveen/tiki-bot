@@ -10,7 +10,8 @@ import { argentinismos, chilenizar } from './style/chileno';
 import { humanizeLine, maybeLaughLine } from './style/humanizer';
 import { RelProfile, styleCard } from './style/profile';
 import { Rng, clamp, normal, sampleLogNormal } from './style/random';
-import { ScoreBreakdown, scoreCandidate } from './style/scorer';
+import { ScoreBreakdown, copyRatio, scoreCandidate } from './style/scorer';
+import type { WordMarkov } from './style/word-markov';
 import type { ReplyPlan } from './types';
 
 export interface Example {
@@ -46,6 +47,8 @@ export interface ComposeInput {
   cfg: ComposeConfig;
   rng?: Rng;
   onWarn?: (msg: string) => void;
+  /** generador matemático de respaldo (si el modelo falla) */
+  markov?: WordMarkov;
 }
 
 export interface ComposeResult extends ReplyPlan {
@@ -92,8 +95,16 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
       }),
     ),
   );
-  const parsed = raws.filter((r): r is string => !!r).map((r) => parseReply(r));
-  if (!parsed.length) throw new Error('ningún candidato del modelo respondió');
+  let parsed = raws.filter((r): r is string => !!r?.trim()).map((r) => parseReply(r));
+  let usedFallback = false;
+  if (!parsed.length) {
+    // --- respaldo 100% matemático: nunca dejar sin respuesta ---
+    const fb = fallbackReply(input, rng);
+    if (!fb.length) throw new Error('ningún candidato del modelo respondió');
+    input.onWarn?.('usando generador matemático de respaldo');
+    parsed = [{ messages: fb, alerts: [], silent: false }];
+    usedFallback = true;
+  }
 
   // 2) selección por estilo + forma − copia
   const refs = input.examples.map((e) => e.reply);
@@ -122,7 +133,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
     messages: lines.map((text) => ({ text, typingMs: typingMs(text, rng) })),
     alerts: best.alerts,
     text: lines.join('\n'),
-    debug: score ? { ...score, candidates: parsed.length } : undefined,
+    debug: { ...(score ?? {}), candidates: parsed.length, fallback: usedFallback },
   };
 }
 
@@ -165,5 +176,30 @@ export function toModelMessages(history: HistoryItem[]) {
     else out.push({ role: h.role, content });
   }
   while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}
+
+/**
+ * Respaldo sin LLM: toma tu respuesta real más parecida al mensaje (por
+ * trigramas), le regenera risas/typos con el humanizador y, si el LM de
+ * caracteres lo aprueba, le suma una línea corta generada por Markov.
+ */
+function fallbackReply(input: ComposeInput, rng: Rng): string[] {
+  const out: string[] = [];
+  const short = input.examples.filter((e) => e.reply.length <= 80 && !/\d{2,}/.test(e.reply));
+  const pick = short[0] ?? input.examples[0];
+  if (pick) out.push(...pick.reply.split('\n').slice(0, 3));
+  const prof = input.profile;
+  if (input.markov && prof && input.lm) {
+    const topic = new Set(input.examples.flatMap((e) => e.reply.toLowerCase().split(/\s+/)));
+    let best: { l: string; bits: number } | undefined;
+    for (let i = 0; i < 8; i++) {
+      const l = input.markov.line(rng, { mu: Math.log(14), sigma: 0.4 }, topic);
+      if (!l || l.length > 30) continue;
+      const bits = input.lm.bitsPerChar(l);
+      if (!best || bits < best.bits) best = { l, bits };
+    }
+    if (best && best.bits < 2.2 && rng() < 0.4 && copyRatio(best.l, input.examples.map((e) => e.reply)) < 0.8) out.push(best.l);
+  }
   return out;
 }
