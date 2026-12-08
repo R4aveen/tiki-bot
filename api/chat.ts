@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { generateText } from 'ai';
+import type { generateText as GenerateText } from 'ai';
 import type { Rol } from '../src/config/env';
 import { HistoryItem, compose } from '../src/core/compose';
 import { MemoryRetrieval } from '../src/core/memory-retrieval';
@@ -16,6 +16,9 @@ import type { Rel, StyleProfile } from '../src/core/style/profile';
 import { openVault } from '../src/core/vault';
 
 export const maxDuration = 60;
+
+// 'ai' es ESM-only y esta función compila a CommonJS: import dinámico real (sin que TS lo convierta en require)
+const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<{ generateText: typeof GenerateText }>;
 
 interface Loaded {
   template: string;
@@ -91,6 +94,7 @@ export async function POST(req: Request): Promise<Response> {
       template: data.template,
       llm: async (system, messages) => {
         if (model === 'mock') return ['[[REACCION:🥰]]\nHola mi cielo\nComo está usted?', 'jajaja\nque paso amor?'][Math.floor(Math.random() * 2)];
+        const { generateText } = await esmImport('ai');
         const { text } = await generateText({
           model, // AI Gateway: en Vercel se autentica solo con OIDC
           instructions: system,
