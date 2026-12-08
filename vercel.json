@@ -6,10 +6,22 @@
   "functions": {
     "api/chat.ts": {
       "maxDuration": 60,
-      "includeFiles": "{prompts/**,vault/**}"
+      "includeFiles": "{prompts/**,vault/**,node_modules/ai/**,node_modules/@ai-sdk/**,node_modules/json-schema/**,node_modules/@standard-schema/**,node_modules/@workflow/serde/**,node_modules/eventsource-parser/**,node_modules/zod/**,node_modules/@vercel/oidc/**}"
     }
   },
   "headers": [
-    { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }, { "key": "Referrer-Policy", "value": "no-referrer" }] }
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
+    }
   ]
 }
