@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+# Chats reales: NO se suben al repo
+data/
+*.jsonl

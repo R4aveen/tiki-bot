@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tiki
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tiki}
+      POSTGRES_DB: tiki
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tiki"]
+      interval: 5s
+      retries: 10
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://tiki:${POSTGRES_PASSWORD:-tiki}@db:5432/tiki
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+  # Carga los ejemplos: docker compose run --rm seed
+  seed:
+    build: .
+    profiles: ["seed"]
+    command: ["node", "dist/seed.js", "/data/examples.jsonl"]
+    environment:
+      DATABASE_URL: postgresql://tiki:${POSTGRES_PASSWORD:-tiki}@db:5432/tiki
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
