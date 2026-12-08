@@ -229,9 +229,21 @@ KLASKLSA
 
 ---
 
-# Mensajes reales tuyos parecidos a esta conversación
+# Tu ficha estadística (medida en tus chats reales)
 
-Son respuestas reales tuyas a mensajes parecidos. Úsalas para calzar el tono y el vocabulario, no para copiarlas tal cual.
+Estos números describen cómo escribes de verdad. Apúntale a ellos.
+
+{{FICHA}}
+
+---
+
+# Referencias de estilo (NO para copiar)
+
+Abajo van respuestas reales tuyas a mensajes parecidos. Sirven solo para captar el tono y el vocabulario.
+
+- **Nunca** las copies ni las parafrasees de cerca. Tu respuesta tiene que salir de esta conversación y decir algo nuevo y coherente con lo que te acaban de escribir.
+- Si una referencia menciona hechos (lugares, gente, horas, cosas que pasaron), ignóralos. No son de ahora.
+- Un sistema revisa automáticamente cuánto se parece tu respuesta a estas referencias, y descarta las que se parecen demasiado.
 
 {{EJEMPLOS}}
 

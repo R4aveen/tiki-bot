@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReply, typingDelayMs } from '../src/persona/output-parser';
-import { Debouncer } from '../src/telegram/debouncer';
+import { parseReply, typingDelayMs } from '../src/core/output-parser';
+import { Debouncer } from '../src/core/debouncer';
 
 test('separa líneas en burbujas', () => {
   const r = parseReply('NDJDJ\nCooomo\n\nKDKDJD');
@@ -59,7 +59,7 @@ test('debouncer junta ráfagas y no corre en paralelo', async () => {
   assert.deepEqual(calls, [['1', '2'], ['3']]);
 });
 
-import { toModelMessages } from '../src/telegram/telegram.service';
+import { toModelMessages } from '../src/core/engine.service';
 
 test('historial: junta roles repetidos, parte con user y marca horas', () => {
   const t0 = new Date('2026-12-08T10:00:00Z');

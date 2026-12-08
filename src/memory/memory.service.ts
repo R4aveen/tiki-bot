@@ -15,21 +15,21 @@ export class MemoryService {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  async add(chatId: number, role: 'user' | 'assistant', content: string) {
-    await this.db.query('INSERT INTO messages (chat_id, role, content) VALUES ($1, $2, $3)', [chatId, role, content]);
+  async add(conv: string, role: 'user' | 'assistant', content: string) {
+    await this.db.query('INSERT INTO messages (conv, role, content) VALUES ($1, $2, $3)', [conv, role, content]);
   }
 
   /** Últimos N mensajes en orden cronológico. */
-  async history(chatId: number): Promise<HistoryMessage[]> {
+  async history(conv: string): Promise<HistoryMessage[]> {
     const rows = await this.db.query<HistoryMessage>(
-      'SELECT role, content, created_at FROM messages WHERE chat_id = $1 ORDER BY id DESC LIMIT $2',
-      [chatId, this.env.HISTORY_LIMIT],
+      'SELECT role, content, created_at FROM messages WHERE conv = $1 ORDER BY id DESC LIMIT $2',
+      [conv, this.env.HISTORY_LIMIT],
     );
     return rows.reverse();
   }
 
-  async reset(chatId: number) {
-    await this.db.query('DELETE FROM messages WHERE chat_id = $1', [chatId]);
+  async reset(conv: string) {
+    await this.db.query('DELETE FROM messages WHERE conv = $1', [conv]);
   }
 
   // --- notas ---

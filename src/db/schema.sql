@@ -3,12 +3,12 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 -- Historial de cada chat (lo que ve el modelo como contexto)
 CREATE TABLE IF NOT EXISTS messages (
   id         BIGSERIAL PRIMARY KEY,
-  chat_id    BIGINT      NOT NULL,
+  conv       TEXT        NOT NULL,  -- canal:conversación
   role       TEXT        NOT NULL CHECK (role IN ('user', 'assistant')),
   content    TEXT        NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS messages_chat_idx ON messages (chat_id, id DESC);
+CREATE INDEX IF NOT EXISTS messages_conv_idx ON messages (conv, id DESC);
 
 -- Respuestas reales de Bastián sacadas de WhatsApp (retrieval por similitud)
 CREATE TABLE IF NOT EXISTS examples (

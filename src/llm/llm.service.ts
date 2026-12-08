@@ -9,6 +9,7 @@ export class LlmService {
   constructor(@Inject(ENV) private readonly env: Env) {}
 
   async reply(system: string, messages: ModelMessage[]): Promise<string> {
+    if (this.env.MODEL === 'mock') return mockReply(); // pa probar canales sin gastar tokens
     const started = Date.now();
     const { text, usage } = await generateText({
       model: this.env.MODEL, // string → Vercel AI Gateway (AI_GATEWAY_API_KEY)
@@ -21,4 +22,14 @@ export class LlmService {
     this.log.debug(`LLM ${Date.now() - started}ms, tokens in=${usage.inputTokens} out=${usage.outputTokens}`);
     return text;
   }
+}
+
+const MOCKS = [
+  '[[REACCION:🥰]]\nHola mi cielo\nComo está usted?',
+  'jajaja\nque paso amor?',
+  'Sí, después lo vemos también.\n👀',
+  'oe que wea\nKLASKLSA',
+];
+function mockReply(): string {
+  return MOCKS[Math.floor(Math.random() * MOCKS.length)];
 }

@@ -2,45 +2,67 @@ import { z } from 'zod';
 
 export type Rol = 'bastian' | 'luna';
 
+const bool = z
+  .string()
+  .optional()
+  .transform((v) => v === '1' || v === 'true');
+
 const schema = z.object({
-  TELEGRAM_BOT_TOKEN: z.string().min(20),
-  /** "123456:bastian,789012:luna" — solo estos IDs pueden hablar con el bot */
-  ALLOWED_USERS: z.string().min(3),
   DATABASE_URL: z.string().url(),
-  /** Modelo vía Vercel AI Gateway (necesita AI_GATEWAY_API_KEY en el entorno) */
-  MODEL: z.string().default('anthropic/claude-sonnet-5.5'),
-  TEMPERATURE: z.coerce.number().default(0.9),
-  /** polling = sin URL pública (ideal pa servidor en casa). webhook = necesita PUBLIC_URL */
-  BOT_MODE: z.enum(['polling', 'webhook']).default('polling'),
-  PUBLIC_URL: z.string().url().optional(),
-  WEBHOOK_SECRET: z.string().min(16).optional(),
   PORT: z.coerce.number().default(3000),
-  /** Cuánto esperar a que la persona deje de escribir antes de responder */
-  DEBOUNCE_MS: z.coerce.number().default(4000),
-  /** Mensajes de historial que ve el modelo */
+  PUBLIC_URL: z.string().url().optional(),
+
+  /**
+   * Quién es quién en cada canal: canal:id=rol separados por coma.
+   *   telegram:123456=bastian,telegram:789=luna,signal:+56911112222=luna,
+   *   whatsapp:56911112222=luna,web:<token-largo>=luna
+   */
+  IDENTITIES: z.string().min(3),
+  /** Dónde te llegan los 🔔 (un canal:id de los de arriba con rol bastian) */
+  OWNER_NOTIFY: z.string().optional(),
+
+  // ---- modelo ----
+  MODEL: z.string().default('anthropic/claude-sonnet-5.5'),
+  TEMPERATURE: z.coerce.number().default(1),
+  /** Candidatos que se generan y puntúan por respuesta (1 = sin selección) */
+  CANDIDATES: z.coerce.number().int().min(1).max(5).default(3),
+
+  // ---- estilo / tiempos ----
+  STYLE_PATH: z.string().default('data/style.json'),
+  EXAMPLES_K: z.coerce.number().default(8),
   HISTORY_LIMIT: z.coerce.number().default(40),
-  /** Ejemplos reales recuperados por respuesta */
-  EXAMPLES_K: z.coerce.number().default(12),
+  DEBOUNCE_MS: z.coerce.number().default(4000),
+  TYPO_RATE: z.coerce.number().default(0.012),
+  /** Escala de tu latencia real (0 = responde altiro, 1 = demora lo mismo que tú) */
+  TIME_SCALE: z.coerce.number().default(0.15),
+  MAX_FIRST_DELAY_MS: z.coerce.number().default(25_000),
   TZ_CHILE: z.string().default('America/Santiago'),
+
+  // ---- canales (cada uno se activa si tiene su config) ----
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  WEB_CHAT: bool,
+  SIGNAL_API_URL: z.string().url().optional(),
+  SIGNAL_NUMBER: z.string().optional(),
+  WHATSAPP_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  WHATSAPP_API_VERSION: z.string().default('v25.0'),
 });
 
-export type Env = z.infer<typeof schema> & { users: Map<number, Rol> };
+export type Env = z.infer<typeof schema> & { identities: Map<string, Rol> };
 
 export function loadEnv(): Env {
   const env = schema.parse(process.env);
-  if (env.BOT_MODE === 'webhook' && (!env.PUBLIC_URL || !env.WEBHOOK_SECRET)) {
-    throw new Error('BOT_MODE=webhook necesita PUBLIC_URL y WEBHOOK_SECRET');
+  const identities = new Map<string, Rol>();
+  for (const pair of env.IDENTITIES.split(',')) {
+    const m = /^\s*([a-z]+:[^=]+)=(bastian|luna)\s*$/.exec(pair);
+    if (!m) throw new Error(`IDENTITIES mal formado en "${pair}" (usa canal:id=bastian|luna)`);
+    identities.set(m[1], m[2] as Rol);
   }
-  const users = new Map<number, Rol>();
-  for (const pair of env.ALLOWED_USERS.split(',')) {
-    const [id, rol] = pair.split(':').map((s) => s.trim());
-    if (!/^\d+$/.test(id) || (rol !== 'bastian' && rol !== 'luna')) {
-      throw new Error(`ALLOWED_USERS mal formado en "${pair}" (usa id:bastian o id:luna)`);
-    }
-    users.set(Number(id), rol);
+  if (env.OWNER_NOTIFY && identities.get(env.OWNER_NOTIFY) !== 'bastian') {
+    throw new Error('OWNER_NOTIFY tiene que ser una identidad con rol bastian');
   }
-  if (![...users.values()].includes('bastian')) throw new Error('ALLOWED_USERS necesita un id con rol bastian');
-  return { ...env, users };
+  return { ...env, identities };
 }
 
 export const ENV = Symbol('ENV');

@@ -1,79 +1,103 @@
 # tiki-bot 🤖
 
-Clon de Bastián en Telegram. Habla, responde y razona como él, con su forma de escribir sacada de ~200 mil mensajes reales de WhatsApp. Es privado: solo responde a los IDs de `ALLOWED_USERS` (Bastián y la Luna).
-
-## Cómo funciona
+Un motor de chat que habla, responde y razona como Bastián, y se conecta a cualquier app. No funciona reciclando mensajes viejos: genera frases nuevas y después las ajusta a **cómo escribes de verdad**, medido con estadística sobre tus chats.
 
 ```
-Telegram ──▶ grammY (polling o webhook)
-              │
-              ▼
-          Debouncer ── espera a que dejes de escribir (ráfagas)
-              │
-              ▼
-   PersonaService ── prompts/system.md
-              │       + hora en Chile
-              │       + 12 respuestas reales parecidas (pg_trgm)
-              │       + notas (/recuerda)
-              ▼
-        LlmService ── AI SDK → Vercel AI Gateway (MODEL)
-              │
-              ▼
-   parseReply() ── líneas → burbujas, [[REACCION]], [[AVISAR]], [[NADA]]
-              │
-              ▼
-   Manda mensaje por mensaje con "escribiendo..." y delay humano
-   Si hay [[AVISAR]] → te llega un 🔔 a tu chat con el bot
+         Telegram ─┐
+           Signal ─┤
+ WhatsApp (Meta) ──┼──▶ Router ──▶ Motor ──▶ plan { espera, reacción, burbujas[], avisos }
+  Chat web /chat ──┘   (ráfagas,                              │
+                        identidad,                            ▼
+                        comandos)              el canal lo ejecuta tal cual
 ```
 
-**Lógica que tiene**
+Agregar otra app es implementar 3 métodos de la interfaz `Channel` (`start`, `sendText` y opcionalmente `typing`/`react`) en `src/channels/`.
 
-- **Modos por persona:** con la Luna entra en modo pareja (mi cielo, usted, te amo). Contigo entra en modo espejo y te habla como tu mejor amigo.
-- **Retrieval:** en cada respuesta busca en Postgres tus respuestas reales a mensajes parecidos y se las pasa como referencia. No necesita embeddings, es trigram GiST y toma unos 20ms.
-- **Ráfagas en ambos sentidos:** espera `DEBOUNCE_MS` a que la otra persona termine de escribir, y responde en varias burbujas con delay de tipeo.
-- **No se compromete por ti:** planes, plata, horarios y temas delicados no los decide. Responde en tu estilo y te avisa con 🔔.
-- **Detecta pausas largas:** si pasaron más de 3 horas entre mensajes, no sigue el tema de ayer como si nada.
-- **Entiende stickers, fotos, audios y gifs**, aunque sea solo con una descripción.
-- **Reacciona a mensajes** (❤ 🥰 👀 😭 🤣) cuando calza.
-- **Es honesto** si le preguntan en serio si es un bot.
+---
 
-## Comandos
+## La matemática
 
-| Comando | Quién | Qué hace |
+`npm run ingest` lee tus exportaciones de WhatsApp y construye `data/style.json`, un perfil por relación (`luna` / `amigo`):
+
+| Qué | Cómo se modela | Pa qué se usa |
 |---|---|---|
-| `/id` | cualquiera | te dice tu ID (pa configurar `ALLOWED_USERS`) |
-| `/reset` | permitidos | borra el historial de ese chat |
-| `/recuerda <texto>` | Bastián | agrega una nota que el bot tiene presente siempre |
-| `/notas` · `/olvida <n>` | Bastián | lista y borra notas |
-| `/pausa` · `/reanudar` | Bastián | el bot deja de responderle a la Luna (pa tomar el control) |
+| Largo de cada mensaje | Lognormal ajustada (μ, σ de log-largos) | Puntuar si un candidato tiene "tu forma" |
+| Mensajes por ráfaga | Distribución categórica 1…6+ | Ídem |
+| Cómo suenas | **LM de caracteres de orden 4** con suavizado Witten-Bell interpolado, entrenado con tus ~170 mil mensajes | Entropía cruzada (bits/carácter): mientras más bajo, más suena a ti |
+| Risas / keysmash | **Cadena de Markov de orden 2** sobre tus keysmash reales, separada en familias (`KLASKLSA` vs `jdjdjd`), con largo lognormal | Genera risas **nuevas** con tu huella de teclado. Nunca copia una |
+| Tildes | Tasa medida en palabras que la llevan (te la comes ~66% de las veces) | Se quitan con esa probabilidad |
+| Minúscula inicial, punto final, ¿¡, comas | Proporciones medidas | Ídem |
+| Emojis | Tasa por mensaje + top 12 | Ficha en el prompt |
+| Latencia | Lognormal de los minutos que demoras en responder | "No estaba mirando el celu" antes de contestar |
+| Horario | Actividad por hora (24 bins) | De madrugada responde más lento |
+| Tipeo | ~5 caracteres/seg ± ruido normal + micro pausas | "escribiendo..." realista por burbuja |
+
+### Cómo se arma cada respuesta
+
+1. **Prompt:** personalidad + reglas de razonamiento + la **ficha estadística** en números + 8 respuestas tuyas parecidas, solo como referencia de tono (las busca con trigramas en Postgres en unos 20ms).
+2. **N candidatos en paralelo** (`CANDIDATES=3`), con temperatura 1 pa que haya variedad.
+3. **Selección.** Para cada candidato *c*:
+
+   ```
+   score(c) = −H_LM(c)  +  0.25 · [ log P(ráfaga) + mean log f(largo) ]  −  8 · max(0, copia(c) − 0.5)
+   ```
+
+   - `H_LM` = bits por carácter bajo tu LM: ¿suena a ti?
+   - `copia` = fracción de 5-gramas de caracteres del candidato que aparecen en una misma referencia. Si pasa del 50% se castiga fuerte, así que **gana lo que suena a ti pero es nuevo**.
+4. **Humanizador estocástico:** aplica tus tasas reales (tildes, minúsculas, ¿¡, comas, typos realistas de teclado QWERTY) y reemplaza las risas del modelo por keysmash generado con tu cadena de Markov.
+5. **Plan de tiempos:** latencia muestreada de tu lognormal (escalada con `TIME_SCALE`) y después cada burbuja con su tiempo de tipeo.
+
+Todo es probabilístico: el mismo mensaje nunca recibe dos veces la misma respuesta.
+
+---
+
+## Canales
+
+| Canal | Qué necesitas | Notas |
+|---|---|---|
+| **Chat web** | `WEB_CHAT=1` y una identidad `web:<token>` | Se abre en `/chat`. Tiene "escribiendo…", reacciones e historial. Para entrar directo: `/chat#token=<token>` |
+| **Telegram** | `TELEGRAM_BOT_TOKEN` | Long polling, no necesita URL pública |
+| **Signal** | `docker compose --profile signal up -d`, vincular el número y después `SIGNAL_API_URL` + `SIGNAL_NUMBER` | Usa [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) en modo json-rpc. Recomendado: un número aparte para el bot |
+| **WhatsApp** | App en Meta for Developers + número dedicado: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN` (y `WHATSAPP_APP_SECRET` pa validar firmas) | Es la Cloud API oficial. Webhook en `https://TU_URL/channels/whatsapp/webhook`. Necesita URL pública (por ejemplo un Cloudflare Tunnel) |
+
+Las identidades se definen en `IDENTITIES` como `canal:id=rol`. Para sacar tu id en un canal, mándale `/id` al bot.
+
+### Comandos (desde cualquier canal)
+
+- `/id`: muestra tu identidad.
+- `/reset`: borra el historial de esa conversación.
+- Solo Bastián:
+  - `/recuerda <texto>`, `/notas`, `/olvida <n>`: manejar notas.
+  - `/pausa` y `/reanudar`: deja de responderle a la Luna para que tomes el control.
+
+---
 
 ## Levantarlo
 
-1. Crea el bot con [@BotFather](https://t.me/BotFather) y copia el token.
-2. Saca una API key de AI Gateway en el dashboard de Vercel.
-3. `cp .env.example .env` y llénalo. Para los IDs, levanta el bot una vez, mándale `/id` desde tu cuenta y desde la de la Luna, y después actualiza `ALLOWED_USERS`.
-4. Pon `examples.jsonl` en `data/`. No está en el repo a propósito, porque son chats reales.
-5. Levanta todo:
-
 ```bash
+# 1. procesa tus chats (en tu PC; --me = tu nombre en la exportación)
+npm ci && npm run build
+npm run ingest -- --me "azathoth" \
+  "luna=chats/Chat con Luna.txt" "amigo=chats/Chat con Jerson.txt" "amigo=chats/otro.txt"
+#   → data/style.json + data/examples.jsonl  (NO se suben al repo)
+
+# 2. config
+cp .env.example .env   # y llénalo
+
+# 3. arriba
 docker compose up -d --build
-docker compose run --rm seed     # carga los ejemplos (una vez, o cuando los actualices)
+docker compose run --rm seed
 docker compose logs -f bot
 ```
 
-Con `BOT_MODE=polling` no necesitas URL pública, así que corre tal cual en el ThinkPad. Para webhook, define `PUBLIC_URL` y `WEBHOOK_SECRET` (por ejemplo detrás de un Cloudflare Tunnel).
+Para probar los canales sin gastar tokens usa `MODEL=mock`.
 
-### Sin Docker
+## Afinar
 
-```bash
-npm ci && npm run build
-npm run seed -- data/examples.jsonl
-npm start
-```
-
-## Afinar la personalidad
-
-Todo está en [`prompts/system.md`](prompts/system.md). No hay que recompilar, basta con reiniciar el contenedor. Los placeholders `{{INTERLOCUTOR}}`, `{{AHORA}}`, `{{EJEMPLOS}}` y `{{NOTAS}}` se llenan solos.
+- **Personalidad y reglas:** `prompts/system.md`. Con reiniciar basta.
+- **Cuánto se parece a ti contra cuánta variedad tiene:** `CANDIDATES`, `TEMPERATURE` y los pesos de `src/core/style/scorer.ts`.
+- **Velocidad:** `TIME_SCALE` y `MAX_FIRST_DELAY_MS`.
+- **Typos:** `TYPO_RATE`.
 
 ## Tests
 

@@ -19,6 +19,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tiki:${POSTGRES_PASSWORD:-tiki}@db:5432/tiki
+    volumes:
+      - ./data:/app/data:ro          # style.json + examples.jsonl (tus chats procesados)
     depends_on:
       db:
         condition: service_healthy
@@ -29,14 +31,27 @@ services:
   seed:
     build: .
     profiles: ["seed"]
-    command: ["node", "dist/seed.js", "/data/examples.jsonl"]
+    command: ["node", "dist/cli/seed.js", "/app/data/examples.jsonl"]
     environment:
       DATABASE_URL: postgresql://tiki:${POSTGRES_PASSWORD:-tiki}@db:5432/tiki
     volumes:
-      - ./data:/data:ro
+      - ./data:/app/data:ro
     depends_on:
       db:
         condition: service_healthy
 
+  # Solo si usas Signal: docker compose --profile signal up -d
+  signal:
+    image: bbernhard/signal-cli-rest-api:latest
+    profiles: ["signal"]
+    restart: unless-stopped
+    environment:
+      MODE: json-rpc
+    volumes:
+      - signal:/home/.local/share/signal-cli
+    ports:
+      - "8080:8080"
+
 volumes:
   pgdata:
+  signal:

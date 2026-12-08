@@ -11,7 +11,7 @@ import { Pool } from 'pg';
 async function main() {
   const file = process.argv[2] ?? join(process.cwd(), 'data', 'examples.jsonl');
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  await pool.query(readFileSync(join(__dirname, 'db', 'schema.sql'), 'utf8'));
+  await pool.query(readFileSync(join(__dirname, '..', 'db', 'schema.sql'), 'utf8'));
   await pool.query('TRUNCATE examples');
 
   let batch: [string, string, string][] = [];

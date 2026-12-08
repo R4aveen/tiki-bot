@@ -6,7 +6,8 @@
     "build": "tsc && cp src/db/schema.sql dist/db/schema.sql",
     "start": "node dist/main.js",
     "dev": "npm run build && node --env-file=.env dist/main.js",
-    "seed": "node dist/seed.js",
+    "ingest": "node dist/cli/ingest.js",
+    "seed": "node dist/cli/seed.js",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
