@@ -65,7 +65,12 @@ function identities(): Map<string, Rol> {
 
 const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : d);
 
-export async function POST(req: Request, modelOverride?: string): Promise<Response> {
+export async function POST(req: Request): Promise<Response> {
+  return handle(req);
+}
+
+// ojo: Vercel le pasa un 2º argumento (contexto) a POST, por eso el override va aparte
+async function handle(req: Request, modelOverride?: string): Promise<Response> {
   const token = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   const rol = identities().get(token);
   if (!rol) return Response.json({ error: 'no autorizado' }, { status: 403 });
@@ -163,7 +168,7 @@ export async function GET(req: Request): Promise<Response> {
   const token = url.searchParams.get('token') ?? '';
   const msg = url.searchParams.get('msg');
   if (!msg) return Response.json({ ok: true, vault: !!load().style, uso: '/api/chat?token=…&msg=hola' });
-  return POST(
+  return handle(
     new Request(req.url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
