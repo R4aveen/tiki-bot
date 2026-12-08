@@ -118,9 +118,25 @@ export async function POST(req: Request): Promise<Response> {
       messages: plan.messages,
       text: plan.text,
       styled: !!data.style,
+      debug: plan.debug,
     });
   } catch (e) {
     console.error(e);
     return Response.json({ error: 'el modelo no respondió, intenta de nuevo' }, { status: 502 });
   }
+}
+
+/** Diagnóstico rápido desde el navegador: /api/chat?token=…&msg=hola */
+export async function GET(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const token = url.searchParams.get('token') ?? '';
+  const msg = url.searchParams.get('msg');
+  if (!msg) return Response.json({ ok: true, vault: !!load().style, uso: '/api/chat?token=…&msg=hola' });
+  return POST(
+    new Request(req.url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ incoming: msg, history: [] }),
+    }),
+  );
 }
