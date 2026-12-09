@@ -21,7 +21,7 @@ const CONTROL = /\[\[\s*(REACCION|AVISAR|NADA)\s*:?\s*([^\]]*)\]\]/gi;
 export function parseReply(raw: string, maxMessages = 6): ParsedReply {
   const out: ParsedReply = { messages: [], alerts: [], silent: false };
 
-  const text = raw.replace(CONTROL, (_m, tag: string, arg: string) => {
+  const text = raw.normalize('NFC').replace(/\uFFFD/g, '').replace(CONTROL, (_m, tag: string, arg: string) => {
     const t = tag.toUpperCase();
     const a = arg.trim();
     if (t === 'NADA') out.silent = true;

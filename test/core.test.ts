@@ -88,3 +88,8 @@ test('compose descarta negativas del modelo y usa el respaldo', async () => {
   });
   assert.equal(r.text, 'que wea');
 });
+
+test('parser limpia caracteres rotos', () => {
+  assert.deepEqual(parseReply('tambi�n'.replace('�', '�')).messages, ['tambin']);
+  assert.deepEqual(parseReply('también').messages, ['también']);
+});

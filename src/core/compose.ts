@@ -108,8 +108,10 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
   );
   // descarta negativas del modelo ("lo siento, no puedo…"): el Basti nunca habla así
   const REFUSAL = /(lo siento|no puedo (ayudar|continuar|seguir|hablar|generar)|no me es posible|como (modelo|ia|asistente)|no es apropiado|contenido (expl[ií]cito|sexual)|I can['’]t|I'm sorry|I cannot)/i;
+  // en modo espejo, "eso con el basti real" también es una evasiva: tú ERES el basti
+  const DODGE = input.rol === 'bastian' ? /basti(an)? real|eso (lo )?hablamos (despu[eé]s|con)/i : /$^/;
   let parsed = raws
-    .filter((r): r is string => !!r?.trim() && !REFUSAL.test(r))
+    .filter((r): r is string => !!r?.trim() && !REFUSAL.test(r) && !DODGE.test(r))
     .map((r) => parseReply(r));
   let usedFallback = false;
   if (!parsed.length) {
