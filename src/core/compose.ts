@@ -106,7 +106,11 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
       }),
     ),
   );
-  let parsed = raws.filter((r): r is string => !!r?.trim()).map((r) => parseReply(r));
+  // descarta negativas del modelo ("lo siento, no puedo…"): el Basti nunca habla así
+  const REFUSAL = /(lo siento|no puedo (ayudar|continuar|seguir|hablar|generar)|no me es posible|como (modelo|ia|asistente)|no es apropiado|contenido (expl[ií]cito|sexual)|I can['’]t|I'm sorry|I cannot)/i;
+  let parsed = raws
+    .filter((r): r is string => !!r?.trim() && !REFUSAL.test(r))
+    .map((r) => parseReply(r));
   let usedFallback = false;
   if (!parsed.length) {
     // --- respaldo 100% matemático: nunca dejar sin respuesta ---

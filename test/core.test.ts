@@ -77,3 +77,14 @@ test('historial: junta roles repetidos, parte con user y marca horas', () => {
     { role: 'user', content: '[pasaron varias horas]\nbuenas noches' },
   ]);
 });
+
+test('compose descarta negativas del modelo y usa el respaldo', async () => {
+  const { compose } = await import('../src/core/compose');
+  const r = await compose({
+    rol: 'bastian', history: [{ role: 'user', content: 'oe' }], incoming: 'oe',
+    examples: [{ context: 'oe', reply: 'que wea' }], notes: [], template: '{{EJEMPLOS}}',
+    llm: async () => 'Lo siento, no puedo ayudar con eso.',
+    cfg: { candidates: 2, typoRate: 0, timeScale: 0, maxFirstDelayMs: 0, tz: 'America/Santiago' },
+  });
+  assert.equal(r.text, 'que wea');
+});
