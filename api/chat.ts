@@ -46,7 +46,9 @@ function load(): Loaded {
       for (const [rel, p] of Object.entries(v.style.rels)) out.lms[rel as Rel] = new CharLm(p!.lm);
       out.retrieval = new MemoryRetrieval(v.examples.map(([rel, context, reply]) => ({ rel, context, reply })));
       for (const rel of ['luna', 'amigo'] as Rel[]) {
-        out.markov[rel] = new WordMarkov(v.examples.filter((e) => e[0] === rel).flatMap((e) => e[2].split('\n')));
+        // modo espejo aprende de tus chats con amigos SIN filtro de contenido
+        const src = rel === 'amigo' && v.examples.some((e) => e[0] === 'amigo_raw') ? 'amigo_raw' : rel;
+        out.markov[rel] = new WordMarkov(v.examples.filter((e) => e[0] === src).flatMap((e) => e[2].split('\n')));
       }
     } catch (e) {
       console.error('no pude abrir el vault:', (e as Error).message);
@@ -102,7 +104,11 @@ async function handle(req: Request, modelOverride?: string): Promise<Response> {
       rol,
       history,
       incoming,
-      examples: data.retrieval?.similar(rel, incoming, num(process.env.EXAMPLES_K, 30)) ?? [],
+      // espejo: más ejemplos y sacados directo de tus chats sin filtrar
+      examples:
+        (rol === 'bastian'
+          ? data.retrieval?.similar('amigo_raw', incoming, num(process.env.EXAMPLES_K_ESPEJO, 45))
+          : data.retrieval?.similar(rel, incoming, num(process.env.EXAMPLES_K, 30))) ?? [],
       notes: (process.env.NOTES ?? '').split('|').map((s) => s.trim()).filter(Boolean),
       profile: data.style?.rels[rel],
       lm: data.lms[rel],

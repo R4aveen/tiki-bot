@@ -52,6 +52,10 @@ function main() {
         const ctx = a.msgs.join('\n');
         const reply = b.msgs.join('\n');
         if (reply.length < 3 || reply.length > 300 || ctx.length > 300) continue;
+        // amigo_raw: modo espejo sin filtro de contenido (solo sin código, links, claves ni datos personales)
+        if (rel === 'amigo' && okForStyle(ctx) && okForStyle(reply) && !/\[(fono|email|rut)\]/.test(ctx + reply)) {
+          examples.push(JSON.stringify({ rel: 'amigo_raw', context: ctx, reply }));
+        }
         if (!okForExample(ctx) || !okForExample(reply)) continue;
         examples.push(JSON.stringify({ rel, context: ctx, reply }));
       }
